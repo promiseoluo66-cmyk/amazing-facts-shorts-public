@@ -114,7 +114,7 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     script = approved_script if approved_script is not None else SCRIPT
     digest = script_sha256 or hashlib.sha256(_script_bytes()).hexdigest()
     plan, generation = generate_scene_plan(
-        script, digest, api_key=api_key, model=model
+        script, digest, api_key=api_key, model=model, require_exact_model=True
     )
     generation = generation if isinstance(generation, dict) else {}
 
@@ -129,11 +129,19 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
         isinstance(plan, dict)
         and plan.get("source_script_sha256") == digest
     )
+    served_model = generation.get("served_model")
+    model_match = served_model == model if isinstance(served_model, str) else False
+    if generation.get("exact_model_required") is True and not model_match:
+        plan = None
+        schema_valid = False
+        script_binding_valid = False
     metrics = _score(plan) if schema_valid and script_binding_valid else None
     raw_error = generation.get("error")
     error = raw_error if isinstance(raw_error, str) and len(raw_error) <= 64 else (
         None if plan is not None else "generation_failed"
     )
+    if generation.get("exact_model_required") is True and not model_match:
+        error = "unexpected_served_model"
     failure_stage = generation.get("failure_stage")
     failure_phase = _FAILURE_PHASES.get(failure_stage, "generation") if error else None
     request_count = generation.get("request_count")
@@ -148,7 +156,9 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     )
     return {
         "model": model,
-        "http_status": status if isinstance(status, int) else None,
+        "served_model": served_model if isinstance(served_model, str) else None,
+        "model_match": model_match,
+        "http_status": status if isinstance(status, int) and not isinstance(status, bool) else None,
         "accepted": accepted,
         "passed": passed,
         "latency_ms": _safe_optional_int(generation.get("latency_ms")),
