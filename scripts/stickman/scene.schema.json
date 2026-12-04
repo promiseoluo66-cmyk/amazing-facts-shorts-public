@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:amazing-facts-explained:stickman-scene:v1",
+  "title": "Amazing Facts Explained Stickman Scene Plan",
+  "description": "Visual-only scene instructions for Engine 2. All narration, captions, scene wording and audio timing remain sourced from the approved script and Piper word timings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "source_script_sha256",
+    "scenes"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "source_script_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 9,
+      "items": {
+        "$ref": "#/$defs/scene"
+      }
+    }
+  },
+  "$defs": {
+    "coordinate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "character": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pose",
+        "expression",
+        "x",
+        "y",
+        "scale",
+        "facing"
+      ],
+      "properties": {
+        "pose": {
+          "type": "string",
+          "enum": [
+            "standing",
+            "walking",
+            "running",
+            "sitting",
+            "lying",
+            "swimming",
+            "pointing_left",
+            "pointing_right",
+            "celebrating",
+            "thinking",
+            "explaining",
+            "surprised",
+            "waving",
+            "shrugging",
+            "crouching",
+            "climbing",
+            "holding"
+          ]
+        },
+        "expression": {
+          "type": "string",
+          "enum": [
+            "neutral",
+            "happy",
+            "curious",
+            "surprised",
+            "confused",
+            "worried",
+            "sad",
+            "excited",
+            "thinking"
+          ]
+        },
+        "x": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "y": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.35,
+          "maximum": 1.5
+        },
+        "facing": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ]
+        }
+      }
+    },
+    "prop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "x",
+        "y",
+        "scale"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "octopus",
+            "fish",
+            "heart",
+            "gill",
+            "blood_drop",
+            "water_drop",
+            "oxygen_bubble",
+            "magnifier",
+            "planet",
+            "sun",
+            "moon",
+            "leaf",
+            "flower",
+            "tree",
+            "molecule",
+            "cell",
+            "brain",
+            "clock",
+            "battery",
+            "cloud",
+            "lightning",
+            "gear",
+            "book",
+            "coin",
+            "globe",
+            "ship",
+            "mountain",
+            "volcano",
+            "star",
+            "flame",
+            "ice_crystal",
+            "atom",
+            "dna",
+            "microscope",
+            "thermometer",
+            "ruler",
+            "balance_scale",
+            "container",
+            "question_mark",
+            "check_mark",
+            "cross_mark",
+            "number_badge"
+          ]
+        },
+        "x": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "y": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 2
+        },
+        "rotation": {
+          "type": "integer",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "primary",
+            "secondary",
+            "accent",
+            "muted",
+            "warning",
+            "success",
+            "danger",
+            "white",
+            "black"
+          ]
+        }
+      }
+    },
+    "connector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "from_x",
+        "from_y",
+        "to_x",
+        "to_y",
+        "color"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "line",
+            "arrow",
+            "dotted_arrow",
+            "curved_arrow"
+          ]
+        },
+        "from_x": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "from_y": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "to_x": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "to_y": {
+          "$ref": "#/$defs/coordinate"
+        },
+        "color": {
+          "type": "string",
+          "enum": [
+            "primary",
+            "secondary",
+            "accent",
+            "muted",
+            "warning",
+            "success",
+            "danger",
+            "white",
+            "black"
+          ]
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "script_scene_index",
+        "background",
+        "layout",
+        "camera",
+        "motion",
+        "characters",
+        "props",
+        "connectors"
+      ],
+      "properties": {
+        "script_scene_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "background": {
+          "type": "string",
+          "enum": [
+            "paper",
+            "night",
+            "ocean",
+            "space",
+            "forest",
+            "warm"
+          ]
+        },
+        "layout": {
+          "type": "string",
+          "enum": [
+            "center",
+            "left_right",
+            "top_bottom",
+            "top_focus",
+            "bottom_focus",
+            "diagram",
+            "wide"
+          ]
+        },
+        "camera": {
+          "type": "string",
+          "enum": [
+            "static",
+            "zoom_in",
+            "zoom_out",
+            "pan_left",
+            "pan_right"
+          ]
+        },
+        "motion": {
+          "type": "string",
+          "enum": [
+            "none",
+            "subtle_bob",
+            "pulse_props",
+            "draw_connectors",
+            "entrance_pop"
+          ]
+        },
+        "characters": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/character"
+          }
+        },
+        "props": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/prop"
+          }
+        },
+        "connectors": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/connector"
+          }
+        }
+      }
+    }
+  }
+}
