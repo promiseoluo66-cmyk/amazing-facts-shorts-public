@@ -104,6 +104,13 @@ def _safe_finish_reason(value):
     return value[:40] if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", value) else None
 
 
+def _safe_request_id(value):
+    if not isinstance(value, str) or len(value) > 128:
+        return None
+    import re
+    return value if re.fullmatch(r"[A-Za-z0-9._:-]+", value) else None
+
+
 def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     """Run the production V2 generator once and return an allow-listed report."""
     if model not in CANDIDATE_MODELS:
@@ -175,6 +182,12 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
             "unknown" if error else None
         ),
         "finish_reason": _safe_finish_reason(generation.get("finish_reason")),
+        "request_id": _safe_request_id(generation.get("request_id")),
+        "retry_after_seconds": (
+            _safe_optional_int(generation.get("retry_after_seconds"))
+            if _safe_optional_int(generation.get("retry_after_seconds")) is not None
+            and generation.get("retry_after_seconds") <= 86400 else None
+        ),
         "request_count": request_count if type(request_count) is int and request_count == 1 else None,
         "max_completion_tokens": _safe_optional_int(
             generation.get("max_completion_tokens")
