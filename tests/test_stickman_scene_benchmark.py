@@ -66,6 +66,7 @@ def _generation_report(model, plan, **overrides):
         "model": model,
         "served_model": model,
         "model_match": True,
+        "exact_model_required": True,
         "request_count": 1,
         "max_completion_tokens": 1200,
         "timeout_seconds": 60,
