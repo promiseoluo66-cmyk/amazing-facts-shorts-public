@@ -296,6 +296,42 @@ def _safe_retry_after(headers):
     return seconds if 0 <= seconds <= 86400 else None
 
 
+def _http_error_category(status):
+    """Classify HTTP failures without guessing their precise account cause."""
+    if status in (401, 403):
+        return "authentication_or_access"
+    if status == 402:
+        return "account_or_billing_state"
+    if status == 429:
+        return "rate_or_capacity_limit"
+    if status is not None and 500 <= status <= 599:
+        return "provider_or_upstream"
+    return "http_error"
+
+
+def _safe_provider_error_code(raw):
+    """Extract only a short machine-readable provider error code."""
+    if not isinstance(raw, bytes) or not raw or len(raw) > 4096:
+        return None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    error = payload.get("error")
+    if isinstance(error, dict):
+        value = error.get("code") or error.get("type")
+    elif isinstance(error, str):
+        value = error
+    else:
+        value = payload.get("code")
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    import re
+    return value if re.fullmatch(r"[A-Za-z0-9_.-]+", value) else None
+
+
 def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None, require_exact_model=False):
     """Make one request; optionally disable router fallback and verify model identity."""
     if not _valid_sha256(script_sha256):
@@ -327,6 +363,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
     served_model = None
     request_id = None
     retry_after_seconds = None
+    http_error_category = None
+    provider_error_code = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             status = int(response.status)
@@ -362,8 +400,16 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
                         error = "invalid_model_decisions"
     except urllib.error.HTTPError as exc:
         status, error = int(exc.code), "http_error"
+        failure_stage = "provider_http_response"
+        http_error_category = _http_error_category(status)
         request_id = _safe_request_id(exc.headers)
         retry_after_seconds = _safe_retry_after(exc.headers)
+        try:
+            provider_error_code = _safe_provider_error_code(
+                exc.read(4096 + 1)
+            )
+        except Exception:
+            provider_error_code = None
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", None)
         error = "network_timeout" if isinstance(reason, TimeoutError) else "network_error"
@@ -382,6 +428,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
         "exact_model_required": bool(require_exact_model),
         "request_id": request_id,
         "retry_after_seconds": retry_after_seconds,
+        "http_error_category": http_error_category,
+        "provider_error_code": provider_error_code,
         "request_count": 1,
         "max_completion_tokens": MAX_COMPLETION_TOKENS,
         "timeout_seconds": TIMEOUT_SECONDS,
