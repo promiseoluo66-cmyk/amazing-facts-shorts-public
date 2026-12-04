@@ -13,7 +13,7 @@ import urllib.request
 # Prevent pytest from collecting the production client module itself.
 __test__ = False
 
-API_URL = "https://api.gonkarouter.io/v1/chat/completions"
+API_URL = "https://hskyauefqcgbvgvxkluj.supabase.co/functions/v1/gonka/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 60
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_TOKENS = 32
