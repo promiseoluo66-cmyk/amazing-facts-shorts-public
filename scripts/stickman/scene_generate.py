@@ -274,8 +274,8 @@ def _usage(envelope):
     return safe or None
 
 
-def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None):
-    """Make one model request. Never retries; returns no raw model output."""
+def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None, require_exact_model=False):
+    """Make one request; optionally disable router fallback and verify model identity."""
     if not _valid_sha256(script_sha256):
         raise ValueError("Approved script SHA-256 is invalid")
     model = model or os.environ.get("STICKMAN_MODEL", "")
@@ -286,15 +286,23 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
         raise ValueError("GONKA_API_KEY is missing")
     payload = build_request_payload(approved_script, model)
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    request = urllib.request.Request(API_URL, data=body, headers={
+    headers = {
         "Authorization": "Bearer " + key.strip(),
         "Content-Type": "application/json",
         "Accept": "application/json",
-    }, method="POST")
+    }
+    if require_exact_model:
+        # Router fallback invalidates a model comparison; require the requested
+        # model or a real upstream error instead of silently testing a substitute.
+        headers["X-Gonka-No-Fallback"] = "true"
+    request = urllib.request.Request(
+        API_URL, data=body, headers=headers, method="POST"
+    )
     started = time.monotonic()
     status, error, finish_reason, usage = None, None, None, None
     failure_stage = "opening_connection_or_waiting_for_headers"
     plan = None
+    served_model = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             status = int(response.status)
@@ -310,8 +318,13 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
             else:
                 content, finish_reason = _extract_content(envelope)
                 usage = _usage(envelope)
+                response_model = envelope.get("model")
+                if isinstance(response_model, str) and response_model:
+                    served_model = response_model[:160]
                 if status < 200 or status >= 300:
                     error = "http_error"
+                elif require_exact_model and served_model != model:
+                    error = "unexpected_served_model"
                 elif content is None:
                     error = "missing_model_content"
                 else:
@@ -336,6 +349,9 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
     report = {
         "diagnostic": "stickman_scene_generation_v2",
         "model": model,
+        "served_model": served_model,
+        "model_match": served_model == model if served_model is not None else None,
+        "exact_model_required": bool(require_exact_model),
         "request_count": 1,
         "max_completion_tokens": MAX_COMPLETION_TOKENS,
         "timeout_seconds": TIMEOUT_SECONDS,
