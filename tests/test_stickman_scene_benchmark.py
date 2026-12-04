@@ -148,6 +148,8 @@ class SceneBenchmarkTests(unittest.TestCase):
             self.plan,
             raw_model_output="private prompt injection",
             api_key="test-secret",
+            request_id="req-safe_123",
+            retry_after_seconds=45,
         )
         with patch(
             "scripts.stickman.scene_benchmark.generate_scene_plan",
@@ -161,6 +163,8 @@ class SceneBenchmarkTests(unittest.TestCase):
         self.assertNotIn("test-secret", encoded)
         self.assertNotIn("raw_model_output", result)
         self.assertNotIn("api_key", result)
+        self.assertEqual(result["request_id"], "req-safe_123")
+        self.assertEqual(result["retry_after_seconds"], 45)
 
     def test_benchmark_rejects_a_silent_provider_model_substitution(self):
         report = _generation_report(
