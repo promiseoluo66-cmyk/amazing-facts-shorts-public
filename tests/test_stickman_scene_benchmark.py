@@ -216,6 +216,35 @@ class SceneBenchmarkTests(unittest.TestCase):
             )
         self.assertFalse(result["passed"])
 
+    def test_http_403_is_not_misreported_as_model_substitution(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            None,
+            http_status=403,
+            error="http_error",
+            failure_stage="provider_http_response",
+            served_model=None,
+            model_match=None,
+            http_error_category="authentication_or_access",
+            provider_error_code="account_access_denied",
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(None, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error"], "http_error")
+        self.assertEqual(result["http_status"], 403)
+        self.assertIsNone(result["model_match"])
+        self.assertEqual(result["failure_phase"], "http_response")
+        self.assertEqual(
+            result["http_error_category"], "authentication_or_access"
+        )
+        self.assertEqual(result["provider_error_code"], "account_access_denied")
+
     def test_invalid_production_decisions_are_not_scored(self):
         report = _generation_report(
             bench.CANDIDATE_MODELS[0],
