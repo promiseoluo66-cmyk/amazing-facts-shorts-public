@@ -153,7 +153,7 @@ class SceneGenerationV2Tests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer fake-key")
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
-    def test_exact_model_mode_disables_fallback_and_records_served_model(self, open_url):
+    def test_exact_model_mode_uses_production_proxy_and_records_served_model(self, open_url):
         model = gen.ALLOWED_MODELS[0]
         open_url.return_value = FakeResponse(json.dumps(decisions(self.script)), served_model=model)
         plan, report = gen.generate_scene_plan(
@@ -161,7 +161,8 @@ class SceneGenerationV2Tests(unittest.TestCase):
             require_exact_model=True,
         )
         request = open_url.call_args.args[0]
-        self.assertEqual(request.get_header("X-gonka-no-fallback"), "true")
+        self.assertEqual(request.full_url, gen.API_URL)
+        self.assertIsNone(request.get_header("X-gonka-no-fallback"))
         self.assertIsNotNone(plan)
         self.assertEqual(report["served_model"], model)
         self.assertTrue(report["model_match"])
