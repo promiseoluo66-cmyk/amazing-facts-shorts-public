@@ -1,0 +1,16 @@
+# Local secrets and environment
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+client_secret.json
+
+# Private production records and generated media
+data/
+output/
+artifacts/
+*.mp4
+*.mp3
+*.wav
+*.mov
