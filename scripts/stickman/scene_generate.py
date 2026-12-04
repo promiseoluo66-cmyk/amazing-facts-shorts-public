@@ -274,6 +274,28 @@ def _usage(envelope):
     return safe or None
 
 
+def _safe_request_id(headers):
+    """Keep only a short, printable provider request ID."""
+    if headers is None:
+        return None
+    value = headers.get("X-Request-Id") or headers.get("Request-Id")
+    if not isinstance(value, str) or len(value) > 128:
+        return None
+    import re
+    return value if re.fullmatch(r"[A-Za-z0-9._:-]+", value) else None
+
+
+def _safe_retry_after(headers):
+    """Return a bounded numeric Retry-After value; never echo arbitrary headers."""
+    if headers is None:
+        return None
+    value = headers.get("Retry-After")
+    if not isinstance(value, str) or not value.isdigit():
+        return None
+    seconds = int(value)
+    return seconds if 0 <= seconds <= 86400 else None
+
+
 def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None, require_exact_model=False):
     """Make one request; optionally disable router fallback and verify model identity."""
     if not _valid_sha256(script_sha256):
@@ -303,9 +325,13 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
     failure_stage = "opening_connection_or_waiting_for_headers"
     plan = None
     served_model = None
+    request_id = None
+    retry_after_seconds = None
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             status = int(response.status)
+            request_id = _safe_request_id(response.headers)
+            retry_after_seconds = _safe_retry_after(response.headers)
             failure_stage = "reading_response_body"
             raw = response.read(MAX_RESPONSE_BYTES_V2 + 1)
         failure_stage = "parsing_provider_response"
@@ -336,6 +362,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
                         error = "invalid_model_decisions"
     except urllib.error.HTTPError as exc:
         status, error = int(exc.code), "http_error"
+        request_id = _safe_request_id(exc.headers)
+        retry_after_seconds = _safe_retry_after(exc.headers)
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", None)
         error = "network_timeout" if isinstance(reason, TimeoutError) else "network_error"
@@ -352,6 +380,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
         "served_model": served_model,
         "model_match": served_model == model if served_model is not None else None,
         "exact_model_required": bool(require_exact_model),
+        "request_id": request_id,
+        "retry_after_seconds": retry_after_seconds,
         "request_count": 1,
         "max_completion_tokens": MAX_COMPLETION_TOKENS,
         "timeout_seconds": TIMEOUT_SECONDS,
