@@ -13,6 +13,8 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: scripts
     timeout-minutes: 10
     steps:
       - name: Check out source
