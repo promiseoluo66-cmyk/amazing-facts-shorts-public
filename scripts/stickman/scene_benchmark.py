@@ -79,6 +79,7 @@ _FAILURE_PHASES = {
     "opening_connection_or_waiting_for_headers": "response_headers",
     "reading_response_body": "response_body",
     "parsing_provider_response": "response_validation",
+    "provider_http_response": "http_response",
 }
 
 
@@ -142,10 +143,12 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
         and plan.get("source_script_sha256") == digest
     )
     served_model = generation.get("served_model")
-    model_match = served_model == model if isinstance(served_model, str) else False
-    if not model_match:
-        # The benchmark requested exact routing; fail closed even if the
-        # generator's diagnostic attestation is missing or malformed.
+    model_match = (
+        served_model == model if isinstance(served_model, str) else None
+    )
+    # A successful response must attest the exact requested model. A rejected
+    # HTTP request has no served model and must retain its real HTTP diagnosis.
+    if accepted and model_match is not True:
         plan = None
         schema_valid = False
         script_binding_valid = False
@@ -154,7 +157,7 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     error = raw_error if isinstance(raw_error, str) and len(raw_error) <= 64 else (
         None if plan is not None else "generation_failed"
     )
-    if not model_match:
+    if accepted and model_match is not True:
         error = "unexpected_served_model"
     failure_stage = generation.get("failure_stage")
     failure_phase = _FAILURE_PHASES.get(failure_stage, "generation") if error else None
@@ -183,6 +186,16 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
         "metrics": metrics,
         "usage": _safe_usage(generation.get("usage")),
         "error": error,
+        "http_error_category": (
+            generation.get("http_error_category")
+            if generation.get("http_error_category") in {
+                "authentication_or_access", "account_or_billing_state",
+                "rate_or_capacity_limit", "provider_or_upstream", "http_error"
+            } else None
+        ),
+        "provider_error_code": _safe_finish_reason(
+            generation.get("provider_error_code")
+        ),
         "failure_stage": failure_stage if failure_stage in _FAILURE_PHASES else (
             "unknown" if error else None
         ),
