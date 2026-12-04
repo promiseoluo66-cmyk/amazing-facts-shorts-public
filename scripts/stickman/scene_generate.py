@@ -349,10 +349,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    if require_exact_model:
-        # Router fallback invalidates a model comparison; require the requested
-        # model or a real upstream error instead of silently testing a substitute.
-        headers["X-Gonka-No-Fallback"] = "true"
+    # Keep the previously working production proxy request headers. Exact-model
+    # comparison is enforced by checking the served model in the response below.
     request = urllib.request.Request(
         API_URL, data=body, headers=headers, method="POST"
     )
