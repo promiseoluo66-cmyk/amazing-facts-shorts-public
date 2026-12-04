@@ -79,7 +79,7 @@ class StickmanModelTestTests(unittest.TestCase):
         result = model_test.test_model(model_test.CANDIDATE_MODELS[0], "key")
         self.assertTrue(result["accepted"])
         self.assertFalse(result["response_valid"])
-        self.assertEqual(result["error"], "unexpected_model_output")
+        self.assertEqual(result["error"], "invalid_model_json")
 
     @patch("scripts.stickman.model_test.urllib.request.urlopen")
     def test_http_error_records_status_without_provider_body(self, open_url):
