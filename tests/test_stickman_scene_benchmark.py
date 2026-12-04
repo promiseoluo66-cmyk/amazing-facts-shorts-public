@@ -181,6 +181,37 @@ class SceneBenchmarkTests(unittest.TestCase):
         self.assertFalse(result["model_match"])
         self.assertEqual(result["error"], "unexpected_served_model")
 
+    def test_benchmark_fails_closed_if_exact_model_attestation_is_missing(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            self.plan,
+            served_model="some-other/model",
+            model_match=False,
+            exact_model_required=False,
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error"], "unexpected_served_model")
+
+    def test_boolean_request_count_does_not_satisfy_one_request_contract(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0], self.plan, request_count=True
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+
     def test_invalid_production_decisions_are_not_scored(self):
         report = _generation_report(
             bench.CANDIDATE_MODELS[0],
