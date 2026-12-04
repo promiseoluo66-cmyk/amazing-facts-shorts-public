@@ -28,15 +28,19 @@ def decisions(script):
 
 class FakeResponse:
     status = 200
-    def __init__(self, content):
+    def __init__(self, content, served_model=None):
         self.content = content
+        self.served_model = served_model
     def __enter__(self): return self
     def __exit__(self, *args): return False
     def read(self, size=-1):
-        return json.dumps({
+        payload = {
             "choices": [{"message": {"content": self.content}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 140, "completion_tokens": 180, "total_tokens": 320},
-        }).encode("utf-8")[:size]
+        }
+        if self.served_model is not None:
+            payload["model"] = self.served_model
+        return json.dumps(payload).encode("utf-8")[:size]
 
 
 class SceneGenerationV2Tests(unittest.TestCase):
@@ -145,6 +149,36 @@ class SceneGenerationV2Tests(unittest.TestCase):
         sent = json.loads(request.data)
         self.assertEqual(sent["max_tokens"], gen.MAX_COMPLETION_TOKENS)
         self.assertEqual(request.get_header("Authorization"), "Bearer fake-key")
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_exact_model_mode_disables_fallback_and_records_served_model(self, open_url):
+        model = gen.ALLOWED_MODELS[0]
+        open_url.return_value = FakeResponse(json.dumps(decisions(self.script)), served_model=model)
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=model,
+            require_exact_model=True,
+        )
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.get_header("X-gonka-no-fallback"), "true")
+        self.assertIsNotNone(plan)
+        self.assertEqual(report["served_model"], model)
+        self.assertTrue(report["model_match"])
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_exact_model_mode_rejects_provider_fallback_substitution(self, open_url):
+        model = gen.ALLOWED_MODELS[0]
+        open_url.return_value = FakeResponse(
+            json.dumps(decisions(self.script)), served_model="other/model"
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=model,
+            require_exact_model=True,
+        )
+        self.assertIsNone(plan)
+        self.assertFalse(report["plan_valid"])
+        self.assertEqual(report["error"], "unexpected_served_model")
+        self.assertEqual(report["served_model"], "other/model")
+        self.assertFalse(report["model_match"])
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_invalid_model_is_rejected_before_network(self, open_url):
