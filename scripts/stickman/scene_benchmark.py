@@ -131,7 +131,9 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     )
     served_model = generation.get("served_model")
     model_match = served_model == model if isinstance(served_model, str) else False
-    if generation.get("exact_model_required") is True and not model_match:
+    if not model_match:
+        # The benchmark requested exact routing; fail closed even if the
+        # generator's diagnostic attestation is missing or malformed.
         plan = None
         schema_valid = False
         script_binding_valid = False
@@ -140,14 +142,15 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     error = raw_error if isinstance(raw_error, str) and len(raw_error) <= 64 else (
         None if plan is not None else "generation_failed"
     )
-    if generation.get("exact_model_required") is True and not model_match:
+    if not model_match:
         error = "unexpected_served_model"
     failure_stage = generation.get("failure_stage")
     failure_phase = _FAILURE_PHASES.get(failure_stage, "generation") if error else None
     request_count = generation.get("request_count")
 
     passed = (
-        request_count == 1
+        type(request_count) is int
+        and request_count == 1
         and accepted
         and schema_valid
         and script_binding_valid
@@ -172,7 +175,7 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
             "unknown" if error else None
         ),
         "finish_reason": _safe_finish_reason(generation.get("finish_reason")),
-        "request_count": request_count if request_count == 1 else None,
+        "request_count": request_count if type(request_count) is int and request_count == 1 else None,
         "max_completion_tokens": _safe_optional_int(
             generation.get("max_completion_tokens")
         ),
