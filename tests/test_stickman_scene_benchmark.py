@@ -64,6 +64,8 @@ def _generation_report(model, plan, **overrides):
     report = {
         "diagnostic": "stickman_scene_generation_v2",
         "model": model,
+        "served_model": model,
+        "model_match": True,
         "request_count": 1,
         "max_completion_tokens": 1200,
         "timeout_seconds": 60,
@@ -117,8 +119,8 @@ class SceneBenchmarkTests(unittest.TestCase):
     def test_each_candidate_uses_production_generator_once_in_order(self):
         calls = []
 
-        def generate(script, digest, api_key=None, model=None):
-            calls.append((model, digest, api_key))
+        def generate(script, digest, api_key=None, model=None, require_exact_model=False):
+            calls.append((model, digest, api_key, require_exact_model))
             return self.plan, _generation_report(model, self.plan)
 
         with patch(
@@ -133,6 +135,7 @@ class SceneBenchmarkTests(unittest.TestCase):
         )
         self.assertTrue(all(entry[1] == self.digest for entry in calls))
         self.assertTrue(all(entry[2] == "test-secret" for entry in calls))
+        self.assertTrue(all(entry[3] is True for entry in calls))
         self.assertEqual(report["request_policy"], "one_v2_request_per_model_no_retries")
         self.assertEqual(report["benchmark_contract"], "stickman_scene_generation_v2")
         self.assertEqual(report["results"][0]["metrics"]["scene_count"], 7)
@@ -157,6 +160,25 @@ class SceneBenchmarkTests(unittest.TestCase):
         self.assertNotIn("test-secret", encoded)
         self.assertNotIn("raw_model_output", result)
         self.assertNotIn("api_key", result)
+
+    def test_benchmark_rejects_a_silent_provider_model_substitution(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            self.plan,
+            served_model="some-other/model",
+            model_match=False,
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["served_model"], "some-other/model")
+        self.assertFalse(result["model_match"])
+        self.assertEqual(result["error"], "unexpected_served_model")
 
     def test_invalid_production_decisions_are_not_scored(self):
         report = _generation_report(
