@@ -28,9 +28,10 @@ def decisions(script):
 
 class FakeResponse:
     status = 200
-    def __init__(self, content, served_model=None):
+    def __init__(self, content, served_model=None, headers=None):
         self.content = content
         self.served_model = served_model
+        self.headers = headers or {}
     def __enter__(self): return self
     def __exit__(self, *args): return False
     def read(self, size=-1):
@@ -179,6 +180,22 @@ class SceneGenerationV2Tests(unittest.TestCase):
         self.assertEqual(report["error"], "unexpected_served_model")
         self.assertEqual(report["served_model"], "other/model")
         self.assertFalse(report["model_match"])
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_report_keeps_safe_request_id_and_retry_after_metadata(self, open_url):
+        model = gen.ALLOWED_MODELS[0]
+        open_url.return_value = FakeResponse(
+            json.dumps(decisions(self.script)),
+            served_model=model,
+            headers={"X-Request-Id": "req-abc_123", "Retry-After": "45"},
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=model,
+            require_exact_model=True,
+        )
+        self.assertIsNotNone(plan)
+        self.assertEqual(report["request_id"], "req-abc_123")
+        self.assertEqual(report["retry_after_seconds"], 45)
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_invalid_model_is_rejected_before_network(self, open_url):
