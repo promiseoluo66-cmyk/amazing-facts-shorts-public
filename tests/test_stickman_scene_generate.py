@@ -1,5 +1,6 @@
 """Offline tests for compact Scene Generation V2; all model calls are mocked."""
 import hashlib
+import io
 import json
 import unittest
 import urllib.error
@@ -196,6 +197,28 @@ class SceneGenerationV2Tests(unittest.TestCase):
         self.assertIsNotNone(plan)
         self.assertEqual(report["request_id"], "req-abc_123")
         self.assertEqual(report["retry_after_seconds"], 45)
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_http_403_is_classified_without_leaking_provider_body(self, open_url):
+        body = json.dumps({
+            "error": {"code": "account_access_denied", "message": "private details"}
+        }).encode("utf-8")
+        open_url.side_effect = urllib.error.HTTPError(
+            gen.API_URL, 403, "Forbidden",
+            {"X-Request-Id": "req-forbidden-1"}, io.BytesIO(body)
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key",
+            model=gen.ALLOWED_MODELS[0], require_exact_model=True,
+        )
+        self.assertIsNone(plan)
+        self.assertEqual(report["http_status"], 403)
+        self.assertEqual(report["error"], "http_error")
+        self.assertEqual(report["http_error_category"], "authentication_or_access")
+        self.assertEqual(report["provider_error_code"], "account_access_denied")
+        self.assertEqual(report["failure_stage"], "provider_http_response")
+        self.assertEqual(report["request_id"], "req-forbidden-1")
+        self.assertNotIn("private details", json.dumps(report))
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_invalid_model_is_rejected_before_network(self, open_url):
