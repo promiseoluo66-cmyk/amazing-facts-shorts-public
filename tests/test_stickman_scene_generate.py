@@ -240,7 +240,7 @@ class SceneGenerationV2Tests(unittest.TestCase):
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_complete_markdown_json_fence_is_normalized_without_relaxing_schema(self, open_url):
-        fenced = "\`\`\`json\n" + json.dumps(decisions(self.script)) + "\n\`\`\`"
+        fenced = "```json\n" + json.dumps(decisions(self.script)) + "\n```"
         open_url.return_value = FakeResponse(fenced)
         plan, report = gen.generate_scene_plan(
             self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
@@ -254,7 +254,7 @@ class SceneGenerationV2Tests(unittest.TestCase):
         invalid = decisions(self.script)
         invalid["scenes"][0]["unapproved"] = True
         open_url.return_value = FakeResponse(
-            "\`\`\`json\n" + json.dumps(invalid) + "\n\`\`\`"
+            "```json\n" + json.dumps(invalid) + "\n```"
         )
         plan, report = gen.generate_scene_plan(
             self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
@@ -279,7 +279,7 @@ class SceneGenerationV2Tests(unittest.TestCase):
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_fence_with_surrounding_prose_is_not_normalized(self, open_url):
         open_url.return_value = FakeResponse(
-            "Here is JSON:\n\`\`\`json\n" + json.dumps(decisions(self.script)) + "\n\`\`\`"
+            "Here is JSON:\n```json\n" + json.dumps(decisions(self.script)) + "\n```"
         )
         plan, report = gen.generate_scene_plan(
             self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
