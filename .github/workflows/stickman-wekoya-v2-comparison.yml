@@ -2,6 +2,15 @@ name: Stickman Wekoya V2 model comparison
 
 on:
   workflow_dispatch:
+    inputs:
+      model:
+        description: "Choose exactly one model (one live API request)"
+        required: true
+        type: choice
+        options:
+          - deepseek-v4.1-flash
+          - inkling-2-mini
+        default: deepseek-v4.1-flash
 
 permissions:
   contents: read
@@ -23,11 +32,11 @@ jobs:
           python-version: "3.12"
       - name: Install validator dependency
         run: python -m pip install --disable-pip-version-check -r requirements-stickman.txt
-      - name: Run one production V2 request per model
+      - name: Run exactly one production V2 request for the selected model
         env:
           WEKOYA_API_KEY: ${{ secrets.WEKOYA_API_KEY }}
         run: |
-          python -m scripts.stickman.scene_benchmark --report-path benchmark-report.json
+          python -m scripts.stickman.scene_benchmark --model "${{ inputs.model }}" --report-path benchmark-report.json
       - name: Upload sanitized V2 benchmark report
         if: always()
         uses: actions/upload-artifact@v4
