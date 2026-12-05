@@ -53,7 +53,7 @@ jobs:
               "narration": " ".join(item["text"] for item in scenes),
               "scenes": scenes,
           }
-          script_bytes = (json.dumps(approved_script, ensure_ascii=False, separators=(",", ":")) + "\\n").encode("utf-8")
+          script_bytes = (json.dumps(approved_script, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
           digest = hashlib.sha256(script_bytes).hexdigest()
 
           key = os.environ.get("WEKOYA_API_KEY", "").strip()
