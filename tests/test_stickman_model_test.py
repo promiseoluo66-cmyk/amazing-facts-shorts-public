@@ -1,4 +1,4 @@
-"""Offline tests for the one-shot GonkaRouter diagnostic client."""
+"""Offline tests for the one-shot Wekoya Bridge diagnostic client."""
 import io
 import json
 import unittest
@@ -127,7 +127,7 @@ class StickmanModelTestTests(unittest.TestCase):
     @patch("scripts.stickman.model_test.run_comparison")
     def test_cli_prints_only_safe_json_report(self, run):
         run.return_value = {
-            "diagnostic": "stickman_gonka_model_comparison",
+            "diagnostic": "stickman_wekoya_model_comparison",
             "request_policy": "exactly_one_request_per_model_no_retries",
             "results": [{"model": "candidate", "accepted": True}],
         }
