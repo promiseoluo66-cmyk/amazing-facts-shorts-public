@@ -239,6 +239,55 @@ class SceneGenerationV2Tests(unittest.TestCase):
 
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_complete_markdown_json_fence_is_normalized_without_relaxing_schema(self, open_url):
+        fenced = "\`\`\`json\n" + json.dumps(decisions(self.script)) + "\n\`\`\`"
+        open_url.return_value = FakeResponse(fenced)
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
+        )
+        self.assertIsNotNone(plan)
+        self.assertTrue(report["plan_valid"])
+        self.assertIsNone(report["decision_diagnostic"])
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_markdown_fence_does_not_allow_extra_fields(self, open_url):
+        invalid = decisions(self.script)
+        invalid["scenes"][0]["unapproved"] = True
+        open_url.return_value = FakeResponse(
+            "\`\`\`json\n" + json.dumps(invalid) + "\n\`\`\`"
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
+        )
+        self.assertIsNone(plan)
+        self.assertEqual(report["decision_diagnostic"]["stage"], "compact_schema")
+        self.assertEqual(report["decision_diagnostic"]["path"], "$.scenes[0]")
+        self.assertEqual(report["decision_diagnostic"]["rule"], "additionalProperties")
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_malformed_json_reports_safe_line_and_column(self, open_url):
+        open_url.return_value = FakeResponse('{"scenes":')
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
+        )
+        self.assertIsNone(plan)
+        self.assertEqual(report["decision_diagnostic"]["stage"], "json_parse")
+        self.assertEqual(report["decision_diagnostic"]["reason"], "malformed_json")
+        self.assertIsInstance(report["decision_diagnostic"]["line"], int)
+        self.assertNotIn('{"scenes":', json.dumps(report))
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_fence_with_surrounding_prose_is_not_normalized(self, open_url):
+        open_url.return_value = FakeResponse(
+            "Here is JSON:\n\`\`\`json\n" + json.dumps(decisions(self.script)) + "\n\`\`\`"
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=gen.ALLOWED_MODELS[0]
+        )
+        self.assertIsNone(plan)
+        self.assertEqual(report["decision_diagnostic"]["reason"], "malformed_json")
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_timeout_while_opening_request_reports_header_wait_phase(self, open_url):
         open_url.side_effect = urllib.error.URLError(TimeoutError("private timeout detail"))
         plan, report = gen.generate_scene_plan(
