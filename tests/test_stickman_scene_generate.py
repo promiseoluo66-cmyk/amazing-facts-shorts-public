@@ -1,5 +1,6 @@
 """Offline tests for compact Scene Generation V2; all model calls are mocked."""
 import hashlib
+import io
 import json
 import unittest
 import urllib.error
@@ -28,15 +29,20 @@ def decisions(script):
 
 class FakeResponse:
     status = 200
-    def __init__(self, content):
+    def __init__(self, content, served_model=None, headers=None):
         self.content = content
+        self.served_model = served_model
+        self.headers = headers or {}
     def __enter__(self): return self
     def __exit__(self, *args): return False
     def read(self, size=-1):
-        return json.dumps({
+        payload = {
             "choices": [{"message": {"content": self.content}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 140, "completion_tokens": 180, "total_tokens": 320},
-        }).encode("utf-8")[:size]
+        }
+        if self.served_model is not None:
+            payload["model"] = self.served_model
+        return json.dumps(payload).encode("utf-8")[:size]
 
 
 class SceneGenerationV2Tests(unittest.TestCase):
@@ -145,6 +151,75 @@ class SceneGenerationV2Tests(unittest.TestCase):
         sent = json.loads(request.data)
         self.assertEqual(sent["max_tokens"], gen.MAX_COMPLETION_TOKENS)
         self.assertEqual(request.get_header("Authorization"), "Bearer fake-key")
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_exact_model_mode_uses_production_proxy_and_records_served_model(self, open_url):
+        model = gen.ALLOWED_MODELS[0]
+        open_url.return_value = FakeResponse(json.dumps(decisions(self.script)), served_model=model)
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=model,
+            require_exact_model=True,
+        )
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.full_url, gen.API_URL)
+        self.assertIsNone(request.get_header("X-gonka-no-fallback"))
+        self.assertIsNotNone(plan)
+        self.assertEqual(report["served_model"], model)
+        self.assertTrue(report["model_match"])
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_exact_model_mode_rejects_provider_fallback_substitution(self, open_url):
+        model = gen.ALLOWED_MODELS[0]
+        open_url.return_value = FakeResponse(
+            json.dumps(decisions(self.script)), served_model="other/model"
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=model,
+            require_exact_model=True,
+        )
+        self.assertIsNone(plan)
+        self.assertFalse(report["plan_valid"])
+        self.assertEqual(report["error"], "unexpected_served_model")
+        self.assertEqual(report["served_model"], "other/model")
+        self.assertFalse(report["model_match"])
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_report_keeps_safe_request_id_and_retry_after_metadata(self, open_url):
+        model = gen.ALLOWED_MODELS[0]
+        open_url.return_value = FakeResponse(
+            json.dumps(decisions(self.script)),
+            served_model=model,
+            headers={"X-Request-Id": "req-abc_123", "Retry-After": "45"},
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key", model=model,
+            require_exact_model=True,
+        )
+        self.assertIsNotNone(plan)
+        self.assertEqual(report["request_id"], "req-abc_123")
+        self.assertEqual(report["retry_after_seconds"], 45)
+
+    @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
+    def test_http_403_is_classified_without_leaking_provider_body(self, open_url):
+        body = json.dumps({
+            "error": {"code": "account_access_denied", "message": "private details"}
+        }).encode("utf-8")
+        open_url.side_effect = urllib.error.HTTPError(
+            gen.API_URL, 403, "Forbidden",
+            {"X-Request-Id": "req-forbidden-1"}, io.BytesIO(body)
+        )
+        plan, report = gen.generate_scene_plan(
+            self.script, self.digest, api_key="key",
+            model=gen.ALLOWED_MODELS[0], require_exact_model=True,
+        )
+        self.assertIsNone(plan)
+        self.assertEqual(report["http_status"], 403)
+        self.assertEqual(report["error"], "http_error")
+        self.assertEqual(report["http_error_category"], "authentication_or_access")
+        self.assertEqual(report["provider_error_code"], "account_access_denied")
+        self.assertEqual(report["failure_stage"], "provider_http_response")
+        self.assertEqual(report["request_id"], "req-forbidden-1")
+        self.assertNotIn("private details", json.dumps(report))
 
     @patch("scripts.stickman.scene_generate.urllib.request.urlopen")
     def test_invalid_model_is_rejected_before_network(self, open_url):

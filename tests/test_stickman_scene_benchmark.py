@@ -1,257 +1,322 @@
-"""Offline tests for the real-schema scene-planning benchmark."""
-import io
+"""Offline tests for the production Stickman V2 benchmark contract."""
+import hashlib
 import json
-import socket
 import tempfile
 import unittest
-import urllib.error
-from unittest.mock import patch
-from scripts.stickman import scene_benchmark as bench
+from pathlib import Path
+from unittest.mock import call, patch
 
-class Response:
-    status = 200
-    def __enter__(self): return self
-    def __exit__(self, *args): return False
-    def read(self, size=-1):
-        # A schema-valid minimal plan for every approved script scene.
-        import hashlib
-        raw = bench._script_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        plan = {"schema_version": 1, "source_script_sha256": digest, "scenes": []}
-        for i in range(7):
-            plan["scenes"].append({
-                "script_scene_index": i, "background": "ocean", "layout": "center",
-                "camera": "static", "motion": "none", "characters": [],
-                "props": [{"kind": "octopus", "x": 0.5, "y": 0.5, "scale": 1}],
-                "connectors": []
-            })
-        envelope = {"choices":[{"message":{"content":json.dumps(plan)}}],
-                    "usage":{"prompt_tokens":100,"completion_tokens":200,"total_tokens":300}}
-        return json.dumps(envelope).encode()
+from scripts.stickman import scene_benchmark as bench
+from scripts.stickman import scene_generate
+
+
+def _script():
+    texts = [
+        "An octopus lives underwater.",
+        "Water flows over its gills.",
+        "The gills take oxygen from the water.",
+        "Blood carries oxygen around its body.",
+        "An octopus has three hearts.",
+        "Two hearts pump blood to the gills.",
+        "The third heart sends blood to the rest of the body.",
+    ]
+    visuals = [
+        "An octopus in the ocean.",
+        "Water moves past the gills.",
+        "Oxygen enters the gills.",
+        "Blood carries oxygen through the body.",
+        "Show three hearts.",
+        "Two hearts connect to gills.",
+        "One heart connects to the body.",
+    ]
+    return {
+        "title": "How an octopus breathes underwater",
+        "narration": " ".join(texts),
+        "scenes": [
+            {"text": text, "visual": visual}
+            for text, visual in zip(texts, visuals)
+        ],
+    }
+
+
+def _valid_plan(script, digest):
+    decisions = {
+        "scenes": [
+            {
+                "i": index,
+                "bg": "ocean",
+                "l": "center",
+                "c": "static",
+                "m": "none",
+                "a": True,
+                "pose": "swimming",
+                "face": "curious",
+                "p": ["octopus"],
+                "x": [],
+            }
+            for index in range(len(script["scenes"]))
+        ]
+    }
+    return scene_generate.materialize_scene_plan(decisions, script, digest)
+
+
+def _generation_report(model, plan, **overrides):
+    report = {
+        "diagnostic": "stickman_scene_generation_v2",
+        "model": model,
+        "served_model": model,
+        "model_match": True,
+        "exact_model_required": True,
+        "request_count": 1,
+        "max_completion_tokens": 1200,
+        "timeout_seconds": 60,
+        "http_status": 200 if plan is not None else None,
+        "latency_ms": 3210,
+        "finish_reason": "stop" if plan is not None else None,
+        "usage": {
+            "prompt_tokens": 400,
+            "completion_tokens": 300,
+            "total_tokens": 700,
+        },
+        "plan_valid": plan is not None,
+        "error": None if plan is not None else "invalid_model_decisions",
+        "failure_stage": None if plan is not None else "parsing_provider_response",
+        "prompt_characters": 1200,
+        "response_characters": 900,
+    }
+    report.update(overrides)
+    return report
+
 
 class SceneBenchmarkTests(unittest.TestCase):
-    def test_fixed_script_has_seven_scenes_and_exact_narration(self):
+    def setUp(self):
+        self.script = _script()
+        self.script_bytes = bench._script_bytes()
+        self.digest = hashlib.sha256(self.script_bytes).hexdigest()
+        self.plan = _valid_plan(self.script, self.digest)
+
+    def test_benchmark_script_has_seven_scenes_and_exact_narration(self):
         self.assertEqual(len(bench.SCRIPT["scenes"]), 7)
-        self.assertEqual(" ".join(s["text"] for s in bench.SCRIPT["scenes"]), bench.SCRIPT["narration"])
-    def test_schema_valid_plan_is_scored(self):
-        with patch("scripts.stickman.scene_benchmark.urllib.request.urlopen", return_value=Response()) as call:
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertTrue(result["schema_valid"])
-        self.assertTrue(result["approved_script_binding_valid"])
-        self.assertEqual(result["metrics"]["scene_count"], 7)
-        self.assertEqual(call.call_count, 1)
-        request = call.call_args.args[0]
-        self.assertEqual(request.get_header("User-agent"), "AmazingFactsStickmanEngine/1.0")
-        self.assertNotEqual(request.get_header("User-agent"), "Python-urllib")
-    def test_all_approved_models_called_exactly_once(self):
-        with patch("scripts.stickman.scene_benchmark.evaluate_one", side_effect=[{"model":m} for m in bench.CANDIDATE_MODELS]) as call:
-            result = bench.run_benchmark("key")
-        self.assertEqual(call.call_count, len(bench.CANDIDATE_MODELS))
-        self.assertEqual(len(result["results"]), len(bench.CANDIDATE_MODELS))
-        self.assertEqual(result["request_policy"], "exactly_one_request_per_model_no_retries")
-    def test_missing_key_stops_before_any_requests(self):
-        with patch.dict("os.environ", {"GONKA_API_KEY": ""}), patch("scripts.stickman.scene_benchmark.evaluate_one") as call:
-            with self.assertRaises(ValueError): bench.run_benchmark()
-            call.assert_not_called()
-    def test_model_output_failing_schema_is_not_scored(self):
-        class Bad(Response):
-            def read(self, size=-1):
-                return json.dumps({"choices":[{"message":{"content":"{}"}}]}).encode()
-        with patch("scripts.stickman.scene_benchmark.urllib.request.urlopen", return_value=Bad()):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertFalse(result["schema_valid"])
-        self.assertIsNone(result["metrics"])
-        self.assertEqual(result["error"], "scene_plan_validation_failed")
+        self.assertEqual(
+            " ".join(scene["text"] for scene in bench.SCRIPT["scenes"]),
+            bench.SCRIPT["narration"],
+        )
 
-    def test_wrapped_socket_timeout_is_classified_as_timeout(self):
-        with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            side_effect=urllib.error.URLError(socket.timeout("private timeout detail")),
-        ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(result["error"], "response_headers_timeout")
-        self.assertEqual(result["failure_phase"], "response_headers")
-        self.assertNotIn("private timeout detail", json.dumps(result))
+    def test_benchmark_payload_uses_compact_production_v2_contract(self):
+        payload = scene_generate.build_request_payload(
+            self.script, bench.CANDIDATE_MODELS[0]
+        )
+        user_payload = json.loads(payload["messages"][1]["content"])
+        self.assertIn("decision_schema", user_payload)
+        self.assertEqual(len(user_payload["scenes"]), 7)
+        self.assertEqual(payload["max_tokens"], scene_generate.MAX_COMPLETION_TOKENS)
+        self.assertEqual(payload["max_tokens"], 1200)
+        self.assertNotIn("schema", user_payload)
+        self.assertLessEqual(
+            len(payload["messages"][1]["content"].encode("utf-8")),
+            scene_generate.MAX_USER_PROMPT_BYTES,
+        )
 
-    def test_response_body_timeout_is_distinguished_from_header_timeout(self):
-        class SlowBody(Response):
-            def read(self, size=-1):
-                raise socket.timeout("private body timeout detail")
+    def test_each_candidate_uses_production_generator_once_in_order(self):
+        calls = []
+
+        def generate(script, digest, api_key=None, model=None, require_exact_model=False):
+            calls.append((model, digest, api_key, require_exact_model))
+            return self.plan, _generation_report(model, self.plan)
 
         with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            return_value=SlowBody(),
-        ) as call:
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(call.call_count, 1)
-        self.assertEqual(result["error"], "response_body_timeout")
-        self.assertEqual(result["failure_phase"], "response_body")
-        self.assertIsNotNone(result["response_headers_ms"])
-        self.assertIsNotNone(result["response_body_ms"])
-        self.assertNotIn("private body timeout detail", json.dumps(result))
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            side_effect=generate,
+        ) as generator:
+            report = bench.run_benchmark(api_key="test-secret")
 
-    def test_direct_header_timeout_is_reported_without_claiming_connect_phase(self):
-        with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            side_effect=socket.timeout("private header timeout detail"),
-        ) as call:
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(call.call_count, 1)
-        self.assertEqual(result["error"], "response_headers_timeout")
-        self.assertEqual(result["failure_phase"], "response_headers")
-        self.assertIsNone(result["response_body_ms"])
-        self.assertNotIn("private header timeout detail", json.dumps(result))
+        self.assertEqual(generator.call_count, len(bench.CANDIDATE_MODELS))
+        self.assertEqual(
+            [entry[0] for entry in calls], list(bench.CANDIDATE_MODELS)
+        )
+        self.assertTrue(all(entry[1] == self.digest for entry in calls))
+        self.assertTrue(all(entry[2] == "test-secret" for entry in calls))
+        self.assertTrue(all(entry[3] is True for entry in calls))
+        self.assertEqual(report["request_policy"], "one_v2_request_per_model_no_retries")
+        self.assertEqual(report["benchmark_contract"], "stickman_scene_generation_v2")
+        self.assertEqual(report["results"][0]["metrics"]["scene_count"], 7)
+        self.assertTrue(all(item["passed"] for item in report["results"]))
 
-    def test_http_statuses_get_safe_conservative_classifications(self):
-        expected = {
-            400: "request_rejected",
-            401: "authentication_failed",
-            403: "permission_denied",
-            404: "endpoint_or_model_not_found",
-            408: "provider_request_timeout",
-            422: "request_rejected",
-            429: "rate_limited_or_quota_exceeded",
-            503: "provider_server_error",
-        }
-        for status, label in expected.items():
-            with self.subTest(status=status):
-                error = urllib.error.HTTPError(
-                    bench.API_URL, status, "private provider detail", {},
-                    io.BytesIO(b"private provider response body"),
-                )
-                with patch(
-                    "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-                    side_effect=error,
-                ) as call:
-                    result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-                self.assertEqual(call.call_count, 1)
-                self.assertEqual(result["http_status"], status)
-                self.assertEqual(result["error"], label)
-                self.assertEqual(result["failure_phase"], "response_headers")
-                self.assertNotIn("private provider", json.dumps(result))
-
-    def test_http_error_captures_request_id_and_safe_provider_fields(self):
-        body = json.dumps({
-            "error": {
-                "code": "invalid_api_key",
-                "type": "authentication_error",
-                "message": "Key secret-key was rejected",
-            }
-        }).encode("utf-8")
-        error = urllib.error.HTTPError(
-            bench.API_URL, 403, "Forbidden",
-            {"X-Request-Id": "req_abc-123"}, io.BytesIO(body),
+    def test_generation_report_is_allowlisted_and_does_not_leak_raw_output(self):
+        unsafe_report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            self.plan,
+            raw_model_output="private prompt injection",
+            api_key="test-secret",
+            request_id="req-safe_123",
+            retry_after_seconds=45,
         )
         with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            side_effect=error,
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, unsafe_report),
         ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret-key")
-        self.assertEqual(result["request_id"], "req_abc-123")
-        self.assertEqual(result["provider_error_code"], "invalid_api_key")
-        self.assertEqual(result["provider_error_type"], "authentication_error")
-        self.assertIn("[REDACTED]", result["provider_error_message"])
-        self.assertNotIn("secret-key", json.dumps(result))
-
-    def test_http_error_supports_gateway_headers_and_top_level_json(self):
-        body = json.dumps({
-            "message": "Gateway rejected request",
-            "detail": "model access is not enabled",
-            "code": "model_access_denied",
-        }).encode("utf-8")
-        error = urllib.error.HTTPError(
-            bench.API_URL, 403, "Forbidden",
-            {"CF-Ray": "ray-123abc", "Content-Type": "application/json", "Server": "gateway"},
-            io.BytesIO(body),
-        )
-        with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            side_effect=error,
-        ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(result["request_id"], "ray-123abc")
-        self.assertEqual(result["provider_error_format"], "json_top_level")
-        self.assertEqual(result["provider_error_code"], "model_access_denied")
-        self.assertEqual(result["provider_error_message"], "Gateway rejected request")
-        self.assertEqual(result["provider_content_type"], "application/json")
-        self.assertEqual(result["provider_server"], "gateway")
-
-    def test_http_error_records_only_format_for_non_json_or_empty_body(self):
-        for body, expected in ((b"<html>private gateway page</html>", "non_json"), (b"", "empty")):
-            error = urllib.error.HTTPError(
-                bench.API_URL, 403, "Forbidden", {"Request-Id": "req-456"}, io.BytesIO(body)
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
             )
-            with self.subTest(expected=expected), patch(
-                "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-                side_effect=error,
-            ):
-                result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-            self.assertEqual(result["provider_error_format"], expected)
-            self.assertNotIn("private gateway page", json.dumps(result))
+        encoded = json.dumps(result)
+        self.assertNotIn("private prompt injection", encoded)
+        self.assertNotIn("test-secret", encoded)
+        self.assertNotIn("raw_model_output", result)
+        self.assertNotIn("api_key", result)
+        self.assertEqual(result["request_id"], "req-safe_123")
+        self.assertEqual(result["retry_after_seconds"], 45)
 
-    def test_http_error_does_not_expose_unstructured_or_oversized_body(self):
-        body = b'{"message":"raw private detail"}'
-        error = urllib.error.HTTPError(
-            bench.API_URL, 403, "Forbidden",
-            {"X-Request-Id": "bad id with spaces"}, io.BytesIO(body),
+    def test_benchmark_rejects_a_silent_provider_model_substitution(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            self.plan,
+            served_model="some-other/model",
+            model_match=False,
         )
         with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            side_effect=error,
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, report),
         ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertIsNone(result["request_id"])
-        self.assertNotIn("raw private detail", json.dumps(result))
-        oversized = urllib.error.HTTPError(
-            bench.API_URL, 403, "Forbidden", {"X-Request-Id": "req-safe"},
-            io.BytesIO(b"x" * (bench.MAX_HTTP_ERROR_BODY_BYTES + 1)),
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["served_model"], "some-other/model")
+        self.assertFalse(result["model_match"])
+        self.assertEqual(result["error"], "unexpected_served_model")
+
+    def test_benchmark_fails_closed_if_exact_model_attestation_is_missing(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            self.plan,
+            served_model="some-other/model",
+            model_match=False,
+            exact_model_required=False,
         )
         with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            side_effect=oversized,
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, report),
         ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(result["request_id"], "req-safe")
-        self.assertNotIn("provider_error_message", result)
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error"], "unexpected_served_model")
 
-    def test_successful_response_records_header_and_body_timings(self):
+    def test_boolean_request_count_does_not_satisfy_one_request_contract(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0], self.plan, request_count=True
+        )
         with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            return_value=Response(),
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(self.plan, report),
         ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertTrue(result["passed"])
-        self.assertIsInstance(result["response_headers_ms"], int)
-        self.assertIsInstance(result["response_body_ms"], int)
-        self.assertIsNone(result["failure_phase"])
-
-    def test_duplicate_keys_in_provider_response_are_rejected(self):
-        class DuplicateEnvelope(Response):
-            def read(self, size=-1):
-                return b'{"choices":[],"choices":[]}'
-
-        with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            return_value=DuplicateEnvelope(),
-        ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(result["error"], "invalid_response_json")
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
         self.assertFalse(result["passed"])
 
-    def test_nonstandard_json_number_in_scene_plan_is_rejected(self):
-        class NonstandardPlan(Response):
-            def read(self, size=-1):
-                payload = {"choices": [{"message": {"content": '{"schema_version":1,"source_script_sha256":"bad","scenes":[],"extra":NaN}'}}]}
-                return json.dumps(payload).encode("utf-8")
-
+    def test_http_403_is_not_misreported_as_model_substitution(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            None,
+            http_status=403,
+            error="http_error",
+            failure_stage="provider_http_response",
+            served_model=None,
+            model_match=None,
+            http_error_category="authentication_or_access",
+            provider_error_code="account_access_denied",
+        )
         with patch(
-            "scripts.stickman.scene_benchmark.urllib.request.urlopen",
-            return_value=NonstandardPlan(),
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(None, report),
         ):
-            result = bench.evaluate_one(bench.CANDIDATE_MODELS[0], "secret")
-        self.assertEqual(result["error"], "scene_plan_validation_failed")
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error"], "http_error")
+        self.assertEqual(result["http_status"], 403)
+        self.assertIsNone(result["model_match"])
+        self.assertEqual(result["failure_phase"], "http_response")
+        self.assertEqual(
+            result["http_error_category"], "authentication_or_access"
+        )
+        self.assertEqual(result["provider_error_code"], "account_access_denied")
+
+    def test_invalid_production_decisions_are_not_scored(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            None,
+            http_status=200,
+            error="invalid_model_decisions",
+            failure_stage="parsing_provider_response",
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(None, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertFalse(result["passed"])
         self.assertFalse(result["schema_valid"])
         self.assertIsNone(result["metrics"])
+        self.assertEqual(result["error"], "invalid_model_decisions")
+        self.assertEqual(result["failure_phase"], "response_validation")
+
+    def test_header_timeout_is_reported_as_production_generator_timeout(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            None,
+            http_status=None,
+            error="network_timeout",
+            failure_stage="opening_connection_or_waiting_for_headers",
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(None, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertEqual(result["error"], "network_timeout")
+        self.assertEqual(result["failure_phase"], "response_headers")
+        self.assertIsNone(result["http_status"])
+
+    def test_body_timeout_is_distinguished_from_header_timeout(self):
+        report = _generation_report(
+            bench.CANDIDATE_MODELS[0],
+            None,
+            http_status=200,
+            error="network_timeout",
+            failure_stage="reading_response_body",
+        )
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            return_value=(None, report),
+        ):
+            result = bench.evaluate_one(
+                bench.CANDIDATE_MODELS[0], "test-secret"
+            )
+        self.assertEqual(result["failure_phase"], "response_body")
+
+    def test_missing_key_stops_before_any_model_requests(self):
+        with patch.dict("os.environ", {"GONKA_API_KEY": ""}), patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan"
+        ) as generator:
+            with self.assertRaises(ValueError):
+                bench.run_benchmark()
+            generator.assert_not_called()
+
+    def test_unapproved_model_is_rejected_before_generator_call(self):
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan"
+        ) as generator:
+            with self.assertRaises(ValueError):
+                bench.evaluate_one("unapproved/model", "test-secret")
+            generator.assert_not_called()
 
     def test_cli_returns_nonzero_and_saves_report_when_a_candidate_fails(self):
         results = [
@@ -268,27 +333,27 @@ class SceneBenchmarkTests(unittest.TestCase):
                 "passed": False,
                 "schema_valid": False,
                 "approved_script_binding_valid": False,
-                "error": "scene_plan_validation_failed",
+                "error": "invalid_model_decisions",
             },
         ]
         with tempfile.TemporaryDirectory() as directory:
-            report_path = directory + "/benchmark-report.json"
-            with patch("scripts.stickman.scene_benchmark.run_benchmark", return_value={
-                "diagnostic": "stickman_scene_planning_benchmark",
-                "expected_models": list(bench.CANDIDATE_MODELS),
-                "results": results,
-            }):
-                with patch("builtins.print"):
-                    code = bench.main(["--report-path", report_path])
-            with open(report_path, encoding="utf-8") as handle:
-                saved = json.load(handle)
+            path = str(Path(directory) / "report.json")
+            with patch(
+                "scripts.stickman.scene_benchmark.run_benchmark",
+                return_value={
+                    "diagnostic": "stickman_scene_planning_benchmark",
+                    "expected_models": list(bench.CANDIDATE_MODELS),
+                    "results": results,
+                },
+            ), patch("builtins.print"):
+                code = bench.main(["--report-path", path])
+            saved = json.loads(Path(path).read_text(encoding="utf-8"))
         self.assertEqual(code, 1)
         self.assertTrue(saved["completed"])
         self.assertFalse(saved["all_candidates_passed"])
-        self.assertEqual(len(saved["results"]), 2)
 
-    def test_cli_returns_zero_only_when_both_candidates_pass(self):
-        passing_results = [
+    def test_cli_returns_zero_only_when_every_candidate_passes(self):
+        results = [
             {
                 "model": model,
                 "accepted": True,
@@ -299,32 +364,20 @@ class SceneBenchmarkTests(unittest.TestCase):
             for model in bench.CANDIDATE_MODELS
         ]
         with tempfile.TemporaryDirectory() as directory:
-            report_path = directory + "/benchmark-report.json"
-            with patch("scripts.stickman.scene_benchmark.run_benchmark", return_value={
-                "diagnostic": "stickman_scene_planning_benchmark",
-                "expected_models": list(bench.CANDIDATE_MODELS),
-                "results": passing_results,
-            }):
-                with patch("builtins.print"):
-                    code = bench.main(["--report-path", report_path])
-            with open(report_path, encoding="utf-8") as handle:
-                saved = json.load(handle)
+            path = str(Path(directory) / "report.json")
+            with patch(
+                "scripts.stickman.scene_benchmark.run_benchmark",
+                return_value={
+                    "diagnostic": "stickman_scene_planning_benchmark",
+                    "expected_models": list(bench.CANDIDATE_MODELS),
+                    "results": results,
+                },
+            ), patch("builtins.print"):
+                code = bench.main(["--report-path", path])
+            saved = json.loads(Path(path).read_text(encoding="utf-8"))
         self.assertEqual(code, 0)
         self.assertTrue(saved["all_candidates_passed"])
 
 
-    def test_provider_error_redacts_bearer_and_named_credentials(self):
-        details = bench._provider_error_details(
-            json.dumps({"error": {"message":
-                "Authorization: Bearer bearer-secret-123 api_key=another-secret access_token=third-secret"
-            }}).encode("utf-8"),
-            "unused-key",
-        )
-        message = details["provider_error_message"]
-        self.assertNotIn("bearer-secret-123", message)
-        self.assertNotIn("another-secret", message)
-        self.assertNotIn("third-secret", message)
-        self.assertEqual(message.count("[REDACTED]"), 3)
-
-
-if __name__ == "__main__": unittest.main()
+if __name__ == "__main__":
+    unittest.main()
