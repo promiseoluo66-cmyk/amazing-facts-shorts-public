@@ -1,0 +1,19 @@
+name: Wekoya API model discovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Check Wekoya model endpoint (one GET, no completion)
+        env:
+          WEKOYA_API_KEY: ${{ secrets.WEKOYA_API_KEY }}
+        run: python scripts/stickman/wekoya_model_discovery.py
