@@ -303,7 +303,7 @@ class SceneBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["failure_phase"], "response_body")
 
     def test_missing_key_stops_before_any_model_requests(self):
-        with patch.dict("os.environ", {"GONKA_API_KEY": ""}), patch(
+        with patch.dict("os.environ", {"WEKOYA_API_KEY": ""}), patch(
             "scripts.stickman.scene_benchmark.generate_scene_plan"
         ) as generator:
             with self.assertRaises(ValueError):
