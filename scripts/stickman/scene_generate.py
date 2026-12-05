@@ -250,7 +250,7 @@ def _normalize_model_json(content):
     """Remove only a single, complete Markdown JSON fence; never repair JSON."""
     stripped = content.strip()
     match = re.fullmatch(
-        r"\`\`\`(?:json)?[ \t]*\r?\n(.*?)\r?\n\`\`\`",
+        r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```",
         stripped,
         flags=re.IGNORECASE | re.DOTALL,
     )
