@@ -214,41 +214,55 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     }
 
 
-def run_benchmark(api_key=None):
-    """Run one sequential production V2 generation request per approved model."""
+def run_benchmark(api_key=None, models=None):
+    """Run exactly one sequential V2 request for each explicitly selected model."""
     key = api_key if api_key is not None else os.environ.get("WEKOYA_API_KEY", "")
     if not isinstance(key, str) or not key.strip():
         raise ValueError("WEKOYA_API_KEY is missing")
+    selected_models = list(CANDIDATE_MODELS if models is None else models)
+    if (
+        not selected_models
+        or len(selected_models) != len(set(selected_models))
+        or any(model not in CANDIDATE_MODELS for model in selected_models)
+    ):
+        raise ValueError("Requested model selection is not approved")
     script_raw = _script_bytes()
     script_hash = hashlib.sha256(script_raw).hexdigest()
     # Deliberately sequential: no fan-out, retries, or hidden extra requests.
     results = [
         evaluate_one(model, key, SCRIPT, script_hash)
-        for model in CANDIDATE_MODELS
+        for model in selected_models
     ]
     return {
         "diagnostic": "stickman_scene_planning_benchmark",
         "benchmark_contract": "stickman_scene_generation_v2",
-        "request_policy": "one_v2_request_per_model_no_retries",
+        "request_policy": "one_v2_request_per_selected_model_no_retries",
         "benchmark_script": "fixed_octopus_breathing_7_scene_v2",
         "production_generator": {
             "max_completion_tokens": MAX_COMPLETION_TOKENS,
             "timeout_seconds": TIMEOUT_SECONDS,
         },
-        "expected_models": list(CANDIDATE_MODELS),
+        "expected_models": selected_models,
         "results": results,
     }
 
 
 def _all_candidates_passed(report):
-    """Require one successful, validated result for each approved model in order."""
+    """Require one successful, validated result for every selected model in order."""
+    expected = report.get("expected_models")
     results = report.get("results")
-    if not isinstance(results, list) or len(results) != len(CANDIDATE_MODELS):
+    if (
+        not isinstance(expected, list)
+        or not expected
+        or any(model not in CANDIDATE_MODELS for model in expected)
+        or not isinstance(results, list)
+        or len(results) != len(expected)
+    ):
         return False
     if [
         item.get("model") if isinstance(item, dict) else None
         for item in results
-    ] != list(CANDIDATE_MODELS):
+    ] != expected:
         return False
     return all(item.get("passed") is True for item in results)
 
@@ -275,18 +289,24 @@ def main(argv=None):
         default="benchmark-report.json",
         help="Path for the sanitized JSON report (default: benchmark-report.json).",
     )
+    parser.add_argument(
+        "--model",
+        choices=CANDIDATE_MODELS,
+        help="Run exactly one approved model instead of the full comparison.",
+    )
     args = parser.parse_args(argv)
 
     try:
-        report = run_benchmark()
+        selected_models = [args.model] if args.model else None
+        report = run_benchmark(models=selected_models)
         report["completed"] = True
         report["all_candidates_passed"] = _all_candidates_passed(report)
     except ValueError:
         report = {
             "diagnostic": "stickman_scene_planning_benchmark",
             "benchmark_contract": "stickman_scene_generation_v2",
-            "request_policy": "one_v2_request_per_model_no_retries",
-            "expected_models": list(CANDIDATE_MODELS),
+            "request_policy": "one_v2_request_per_selected_model_no_retries",
+            "expected_models": [args.model] if args.model else list(CANDIDATE_MODELS),
             "results": [],
             "completed": False,
             "all_candidates_passed": False,
