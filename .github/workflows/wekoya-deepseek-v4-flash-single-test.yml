@@ -1,0 +1,99 @@
+name: Wekoya DeepSeek V4 Flash single scene test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wekoya-deepseek-v4-flash-single-test
+  cancel-in-progress: false
+
+jobs:
+  one-shot-completion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Check out approved benchmark branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/stickman-v2-benchmark
+
+      - name: Install scene validation dependency
+        run: python -m pip install --disable-pip-version-check -r requirements-stickman.txt
+
+      - name: Send exactly one Wekoya completion request and validate scene plan
+        env:
+          WEKOYA_API_KEY: ${{ secrets.WEKOYA_API_KEY }}
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+
+          from scripts.stickman import scene_generate as generator
+
+          MODEL = "deepseek-v4-flash"
+          generator.API_URL = "https://wekoya-api.wekoya.tech/v1/chat/completions"
+          generator.ALLOWED_MODELS = (MODEL,)
+
+          scenes = [
+              {"text": "Honey can remain edible for an extraordinarily long time.", "visual": "Show a sealed honey jar beside a long timeline."},
+              {"text": "Its low water content makes life difficult for microbes.", "visual": "Show a water meter near a honey jar and tiny microbes."},
+              {"text": "Honey also has a naturally acidic environment.", "visual": "Show a simple pH scale beside a honey jar."},
+              {"text": "Bees transform nectar by adding enzymes.", "visual": "Show a bee, flower nectar and enzyme symbols."},
+              {"text": "They then reduce the moisture inside the honeycomb.", "visual": "Show honeycomb cells with water droplets shrinking."},
+              {"text": "These properties help protect honey from spoilage.", "visual": "Show a shield around a honey jar."},
+              {"text": "Keep honey sealed and dry to preserve its quality.", "visual": "Show a closed jar stored in a dry cupboard."}
+          ]
+          approved_script = {
+              "title": "Why honey lasts",
+              "narration": " ".join(item["text"] for item in scenes),
+              "scenes": scenes,
+          }
+          script_bytes = (json.dumps(approved_script, ensure_ascii=False, separators=(",", ":")) + "\\n").encode("utf-8")
+          digest = hashlib.sha256(script_bytes).hexdigest()
+
+          key = os.environ.get("WEKOYA_API_KEY", "").strip()
+          if not key:
+              print(json.dumps({"test": "wekoya_deepseek_v4_flash", "request_count": 0, "error": "missing_secret"}))
+              sys.exit(2)
+
+          try:
+              plan, report = generator.generate_scene_plan(
+                  approved_script, digest, api_key=key, model=MODEL
+              )
+          except Exception as exc:
+              print(json.dumps({
+                  "test": "wekoya_deepseek_v4_flash",
+                  "request_count": 0,
+                  "error": "pre_request_or_client_error_" + type(exc).__name__,
+              }, sort_keys=True))
+              sys.exit(2)
+
+          usage = report.get("usage") or {}
+          input_tokens = usage.get("prompt_tokens")
+          output_tokens = usage.get("completion_tokens")
+          estimated_cost = None
+          if isinstance(input_tokens, int) and isinstance(output_tokens, int):
+              estimated_cost = round((input_tokens * 112 + output_tokens * 335) / 1_000_000, 8)
+
+          safe_report = {
+              "test": "wekoya_deepseek_v4_flash",
+              "model": MODEL,
+              "request_count": report.get("request_count"),
+              "http_status": report.get("http_status"),
+              "latency_ms": report.get("latency_ms"),
+              "finish_reason": report.get("finish_reason"),
+              "usage": usage,
+              "estimated_cost_ngn": estimated_cost,
+              "scene_count": len(plan["scenes"]) if plan else 0,
+              "schema_validation": "pass" if plan else "fail",
+              "error": report.get("error"),
+              "failure_stage": report.get("failure_stage"),
+          }
+          print(json.dumps(safe_report, sort_keys=True))
+          sys.exit(0 if plan is not None else 1)
+          PY
