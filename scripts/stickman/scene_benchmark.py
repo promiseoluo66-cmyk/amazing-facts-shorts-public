@@ -122,7 +122,7 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
     if model not in CANDIDATE_MODELS:
         raise ValueError("Model is not approved")
     if not isinstance(api_key, str) or not api_key.strip():
-        raise ValueError("GONKA_API_KEY is missing")
+        raise ValueError("WEKOYA_API_KEY is missing")
 
     script = approved_script if approved_script is not None else SCRIPT
     digest = script_sha256 or hashlib.sha256(_script_bytes()).hexdigest()
@@ -216,9 +216,9 @@ def evaluate_one(model, api_key, approved_script=None, script_sha256=None):
 
 def run_benchmark(api_key=None):
     """Run one sequential production V2 generation request per approved model."""
-    key = api_key if api_key is not None else os.environ.get("GONKA_API_KEY", "")
+    key = api_key if api_key is not None else os.environ.get("WEKOYA_API_KEY", "")
     if not isinstance(key, str) or not key.strip():
-        raise ValueError("GONKA_API_KEY is missing")
+        raise ValueError("WEKOYA_API_KEY is missing")
     script_raw = _script_bytes()
     script_hash = hashlib.sha256(script_raw).hexdigest()
     # Deliberately sequential: no fan-out, retries, or hidden extra requests.
