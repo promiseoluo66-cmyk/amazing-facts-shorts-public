@@ -395,9 +395,9 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
     model = model or os.environ.get("STICKMAN_MODEL", "")
     if model not in ALLOWED_MODELS:
         raise ValueError("STICKMAN_MODEL must be an allow-listed model")
-    key = api_key if api_key is not None else os.environ.get("GONKA_API_KEY", "")
+    key = api_key if api_key is not None else os.environ.get("WEKOYA_API_KEY", "")
     if not isinstance(key, str) or not key.strip():
-        raise ValueError("GONKA_API_KEY is missing")
+        raise ValueError("WEKOYA_API_KEY is missing")
     payload = build_request_payload(approved_script, model)
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     headers = {
@@ -405,7 +405,7 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    # Keep the previously working production proxy request headers. Exact-model
+    # Use the OpenAI-compatible Wekoya Bridge endpoint. Exact-model
     # comparison is enforced by checking the served model in the response below.
     request = urllib.request.Request(
         API_URL, data=body, headers=headers, method="POST"
