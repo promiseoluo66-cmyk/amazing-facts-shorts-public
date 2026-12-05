@@ -137,10 +137,48 @@ class SceneBenchmarkTests(unittest.TestCase):
         self.assertTrue(all(entry[1] == self.digest for entry in calls))
         self.assertTrue(all(entry[2] == "test-secret" for entry in calls))
         self.assertTrue(all(entry[3] is True for entry in calls))
-        self.assertEqual(report["request_policy"], "one_v2_request_per_model_no_retries")
+        self.assertEqual(report["request_policy"], "one_v2_request_per_selected_model_no_retries")
         self.assertEqual(report["benchmark_contract"], "stickman_scene_generation_v2")
         self.assertEqual(report["results"][0]["metrics"]["scene_count"], 7)
         self.assertTrue(all(item["passed"] for item in report["results"]))
+
+    def test_selected_model_runs_exactly_one_production_request(self):
+        calls = []
+
+        def generate(script, digest, api_key=None, model=None, require_exact_model=False):
+            calls.append(model)
+            return self.plan, _generation_report(model, self.plan)
+
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan",
+            side_effect=generate,
+        ) as generator:
+            report = bench.run_benchmark(
+                api_key="test-secret",
+                models=["deepseek-v4.1-flash"],
+            )
+
+        self.assertEqual(generator.call_count, 1)
+        self.assertEqual(calls, ["deepseek-v4.1-flash"])
+        self.assertEqual(report["expected_models"], ["deepseek-v4.1-flash"])
+        self.assertEqual(len(report["results"]), 1)
+        self.assertTrue(bench._all_candidates_passed(report))
+
+    def test_selected_model_rejects_unapproved_or_duplicate_models(self):
+        with patch(
+            "scripts.stickman.scene_benchmark.generate_scene_plan"
+        ) as generator:
+            with self.assertRaises(ValueError):
+                bench.run_benchmark(
+                    api_key="test-secret",
+                    models=["not-approved"],
+                )
+            with self.assertRaises(ValueError):
+                bench.run_benchmark(
+                    api_key="test-secret",
+                    models=["deepseek-v4.1-flash", "deepseek-v4.1-flash"],
+                )
+            generator.assert_not_called()
 
     def test_generation_report_is_allowlisted_and_does_not_leak_raw_output(self):
         unsafe_report = _generation_report(
