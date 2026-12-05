@@ -162,7 +162,7 @@ class SceneGenerationV2Tests(unittest.TestCase):
         )
         request = open_url.call_args.args[0]
         self.assertEqual(request.full_url, gen.API_URL)
-        self.assertIsNone(request.get_header("X-gonka-no-fallback"))
+        self.assertEqual(request.full_url, "https://wekoya-api.wekoya.tech/v1/chat/completions")
         self.assertIsNotNone(plan)
         self.assertEqual(report["served_model"], model)
         self.assertTrue(report["model_match"])
