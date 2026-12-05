@@ -21,3 +21,8 @@ PYTHONPATH=scripts python -m pytest -q tests/
 ```
 
 Production credentials must never be committed. The approval module reads `TELEGRAM_CHAT_ID` from the environment; no personal chat ID is embedded in this public copy.
+
+
+## Stickman V2 model provider
+
+Stickman V2 uses Wekoya Bridge's OpenAI-compatible Chat Completions API. Configure the GitHub Actions secret `WEKOYA_API_KEY`; never commit the key. The manual-only benchmark evaluates `deepseek-v4.1-flash` and `inkling-2-mini` with one request per model and no retries. Running that workflow makes paid API requests against the Bridge balance; offline CI does not call the provider.
