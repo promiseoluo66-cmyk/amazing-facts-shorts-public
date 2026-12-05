@@ -1,4 +1,4 @@
-name: Wekoya DeepSeek V4 Flash single scene test
+name: Wekoya GLM-5.3-Flash single scene test
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wekoya-deepseek-v4-flash-single-test
+  group: wekoya-glm-5-3-flash-single-test
   cancel-in-progress: false
 
 jobs:
@@ -35,7 +35,7 @@ jobs:
 
           from scripts.stickman import scene_generate as generator
 
-          MODEL = "deepseek-v4-flash"
+          MODEL = "glm-5.3-flash"
           generator.API_URL = "https://wekoya-api.wekoya.tech/v1/chat/completions"
           generator.ALLOWED_MODELS = (MODEL,)
 
@@ -58,7 +58,7 @@ jobs:
 
           key = os.environ.get("WEKOYA_API_KEY", "").strip()
           if not key:
-              print(json.dumps({"test": "wekoya_deepseek_v4_flash", "request_count": 0, "error": "missing_secret"}))
+              print(json.dumps({"test": "wekoya_glm_5_3_flash", "request_count": 0, "error": "missing_secret"}))
               sys.exit(2)
 
           try:
@@ -67,7 +67,7 @@ jobs:
               )
           except Exception as exc:
               print(json.dumps({
-                  "test": "wekoya_deepseek_v4_flash",
+                  "test": "wekoya_glm_5_3_flash",
                   "request_count": 0,
                   "error": "pre_request_or_client_error_" + type(exc).__name__,
               }, sort_keys=True))
@@ -78,10 +78,10 @@ jobs:
           output_tokens = usage.get("completion_tokens")
           estimated_cost = None
           if isinstance(input_tokens, int) and isinstance(output_tokens, int):
-              estimated_cost = round((input_tokens * 112 + output_tokens * 335) / 1_000_000, 8)
+              estimated_cost = round((input_tokens * 167 + output_tokens * 558) / 1_000_000, 8)
 
           safe_report = {
-              "test": "wekoya_deepseek_v4_flash",
+              "test": "wekoya_glm_5_3_flash",
               "model": MODEL,
               "request_count": report.get("request_count"),
               "http_status": report.get("http_status"),
