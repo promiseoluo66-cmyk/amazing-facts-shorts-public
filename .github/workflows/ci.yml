@@ -2,7 +2,7 @@ name: Public source tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/stickman-v2-benchmark]
   pull_request:
     branches: [main]
   workflow_dispatch:
