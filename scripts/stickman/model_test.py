@@ -1,4 +1,4 @@
-"""Safe, one-shot GonkaRouter client for Stickman model evaluation.
+"""Safe, one-shot Wekoya Bridge client for Stickman model evaluation.
 
 This module never retries a request and never logs or returns credentials or raw
 provider response bodies. Live model comparisons are deliberately separate from
@@ -13,14 +13,14 @@ import urllib.request
 # Prevent pytest from collecting the production client module itself.
 __test__ = False
 
-API_URL = "https://hskyauefqcgbvgvxkluj.supabase.co/functions/v1/gonka/chat/completions"
+API_URL = "https://wekoya-api.wekoya.tech/v1/chat/completions"
 REQUEST_TIMEOUT_SECONDS = 60
 MAX_RESPONSE_BYTES = 128 * 1024
 MAX_TOKENS = 32
 
 CANDIDATE_MODELS = (
-    "deepseek-ai/DeepSeek-V4-Flash-0731",
-    "zai-org/GLM-5.3-Flash",
+    "deepseek-v4.1-flash",
+    "inkling-2-mini",
 )
 
 SYSTEM_PROMPT = (
@@ -104,7 +104,7 @@ def test_model(model, api_key):
     if model not in CANDIDATE_MODELS:
         raise ValueError("Model is not in the approved candidate list")
     if not isinstance(api_key, str) or not api_key.strip():
-        raise ValueError("GONKA_API_KEY is missing")
+        raise ValueError("WEKOYA_API_KEY is missing")
 
     body = json.dumps({
         "model": model,
@@ -242,15 +242,15 @@ def test_model(model, api_key):
 
 def run_comparison(api_key=None):
     """Run one request for each candidate, sequentially, with no retries."""
-    key = api_key if api_key is not None else os.environ.get("GONKA_API_KEY", "")
+    key = api_key if api_key is not None else os.environ.get("WEKOYA_API_KEY", "")
     if not isinstance(key, str) or not key.strip():
-        raise ValueError("GONKA_API_KEY is missing")
+        raise ValueError("WEKOYA_API_KEY is missing")
 
     results = []
     for model in CANDIDATE_MODELS:
         results.append(test_model(model, key))
     return {
-        "diagnostic": "stickman_gonka_model_comparison",
+        "diagnostic": "stickman_wekoya_model_comparison",
         "request_policy": "exactly_one_request_per_model_no_retries",
         "results": results,
     }
@@ -262,7 +262,7 @@ def main():
     except ValueError:
         # Keep the diagnostic output free of environment values and secrets.
         print(json.dumps({
-            "diagnostic": "stickman_gonka_model_comparison",
+            "diagnostic": "stickman_wekoya_model_comparison",
             "completed": False,
             "error": "configuration_error",
         }, sort_keys=True))
