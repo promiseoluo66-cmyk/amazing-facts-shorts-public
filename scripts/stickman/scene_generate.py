@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -245,6 +246,61 @@ def materialize_scene_plan(decisions, approved_script, script_sha256):
     return plan
 
 
+def _normalize_model_json(content):
+    """Remove only a single, complete Markdown JSON fence; never repair JSON."""
+    stripped = content.strip()
+    match = re.fullmatch(
+        r"\`\`\`(?:json)?[ \t]*\r?\n(.*?)\r?\n\`\`\`",
+        stripped,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    return match.group(1).strip() if match else stripped
+
+
+def _validation_path(parts):
+    path = "$"
+    for part in parts:
+        path += "[%s]" % part if isinstance(part, int) else "." + str(part)
+    return path
+
+
+def _decision_diagnostic(exc):
+    """Return bounded structural diagnostics; never include model text."""
+    cause = exc.__cause__ if isinstance(exc, SceneValidationError) else exc
+    if isinstance(cause, json.JSONDecodeError):
+        return {
+            "stage": "json_parse",
+            "reason": "malformed_json",
+            "line": cause.lineno,
+            "column": cause.colno,
+        }
+    if isinstance(cause, ValueError):
+        reason = str(cause)
+        if reason in ("duplicate_json_key", "non_standard_json_number"):
+            return {"stage": "json_parse", "reason": reason}
+    if isinstance(cause, ValidationError):
+        return {
+            "stage": "compact_schema",
+            "reason": "schema_violation",
+            "path": _validation_path(cause.absolute_path),
+            "rule": str(cause.validator)[:40],
+        }
+    if isinstance(exc, SceneValidationError):
+        safe_reasons = {
+            "Expected exactly one decision for every approved scene": "scene_count_mismatch",
+            "Compact scene decisions failed schema validation": "compact_schema_violation",
+            "Compact scene decision indices must match approved script order": "scene_order_mismatch",
+            "Connector count exceeds available prop links": "connector_count_exceeds_links",
+            "Every scene must contain a visible character or prop": "scene_has_no_visual",
+            "Approved script SHA-256 is invalid": "invalid_script_hash",
+        }
+        return {
+            "stage": "scene_semantics",
+            "reason": safe_reasons.get(str(exc), "scene_invariant_failed"),
+        }
+    return {"stage": "model_decision_processing", "reason": "invalid_decision_structure"}
+
+
 def _extract_content(envelope):
     choices = envelope.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -358,6 +414,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
     status, error, finish_reason, usage = None, None, None, None
     failure_stage = "opening_connection_or_waiting_for_headers"
     plan = None
+    decision_diagnostic = None
+    content = None
     served_model = None
     request_id = None
     retry_after_seconds = None
@@ -391,11 +449,12 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
                     error = "missing_model_content"
                 else:
                     try:
-                        compact = _strict_json_loads(content)
+                        compact = _strict_json_loads(_normalize_model_json(content))
                         plan = materialize_scene_plan(compact, approved_script, script_sha256)
-                    except (ValueError, TypeError, SceneValidationError, json.JSONDecodeError):
+                    except (ValueError, TypeError, SceneValidationError, json.JSONDecodeError) as exc:
                         plan = None
                         error = "invalid_model_decisions"
+                        decision_diagnostic = _decision_diagnostic(exc)
     except urllib.error.HTTPError as exc:
         status, error = int(exc.code), "http_error"
         failure_stage = "provider_http_response"
@@ -439,7 +498,8 @@ def generate_scene_plan(approved_script, script_sha256, api_key=None, model=None
         "error": error,
         "failure_stage": failure_stage if error is not None else None,
         "prompt_characters": len(payload["messages"][1]["content"]),
-        "response_characters": len(content) if "content" in locals() and isinstance(content, str) else None,
+        "response_characters": len(content) if isinstance(content, str) else None,
+        "decision_diagnostic": decision_diagnostic,
     }
     return plan, report
 
